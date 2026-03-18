@@ -57,6 +57,7 @@ imgui.ini
 *.pkl
 *.mp4
 *.avi
+/data_gen/
 
 # benchmarking
 /benchmark_results
