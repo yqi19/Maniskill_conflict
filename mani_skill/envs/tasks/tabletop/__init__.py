@@ -17,3 +17,12 @@ from .roll_ball import RollBallEnv
 from .push_t import PushTEnv
 from .pull_cube_tool import PullCubeToolEnv
 from .stack_pyramid import StackPyramidEnv
+from .pick_up_cube_color import PickCubeColorEnv
+from .pick_up_sphere_color import PickSphereColorEnv
+from .push_cube_color import PushCubeColorEnv
+from .pull_cube_color import PullCubeColorEnv
+from .push_sphere_color import PushSphereColorEnv
+from .pull_sphere_color import PullSphereColorEnv
+from .pick_up_ring_color import PickRingColorEnv
+from .push_ring_color import PushRingColorEnv
+from .pull_ring_color import PullRingColorEnv

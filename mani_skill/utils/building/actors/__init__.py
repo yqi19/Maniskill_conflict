@@ -5,6 +5,7 @@ from .common import (
     build_cylinder,
     build_fourcolor_peg,
     build_red_white_target,
+    build_ring,
     build_sphere,
     build_twocolor_peg,
     get_actor_builder,

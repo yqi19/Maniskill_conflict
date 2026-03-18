@@ -20,6 +20,11 @@ For a minimal implementation of a simple task, check out
 mani_skill /envs/tasks/push_cube.py which is annotated with comments to explain how it is implemented
 """
 
+# Default sensor camera resolution (width, height). Change this to affect all tasks that use the base _default_sensor_configs.
+# You can also override per-env via gym.make(..., sensor_configs=dict(width=224, height=224)).
+DEFAULT_SENSOR_CAMERA_WIDTH = 128
+DEFAULT_SENSOR_CAMERA_HEIGHT = 128
+
 
 from typing import Any, Union
 
@@ -114,7 +119,17 @@ class CustomEnv(BaseEnv):
         )  # sapien_utils.look_at is a utility to get the pose of a camera that looks at a target
 
         # to see what all the sensors capture in the environment for observations, run env.render_sensors() which returns an rgb array you can visualize
-        return [CameraConfig("base_camera", pose, 128, 128, np.pi / 2, 0.01, 100)]
+        return [
+            CameraConfig(
+                "base_camera",
+                pose,
+                DEFAULT_SENSOR_CAMERA_WIDTH,
+                DEFAULT_SENSOR_CAMERA_HEIGHT,
+                np.pi / 2,
+                0.01,
+                100,
+            )
+        ]
 
     @property
     def _default_human_render_camera_configs(self):

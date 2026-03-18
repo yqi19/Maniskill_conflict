@@ -9,18 +9,48 @@ from tqdm import tqdm
 import os.path as osp
 from mani_skill.utils.wrappers.record import RecordEpisode
 from mani_skill.trajectory.merge_trajectory import merge_trajectories
-from mani_skill.examples.motionplanning.panda.solutions import solvePushCube, solvePickCube, solveStackCube, solvePegInsertionSide, solvePlugCharger, solvePullCubeTool, solveLiftPegUpright, solvePullCube, solveDrawTriangle, solveDrawSVG, solvePlaceSphere, solveStackPyramid
+from mani_skill.examples.motionplanning.panda.solutions import (
+    solvePushCube,
+    solvePushCubeColor,
+    solvePushSphereColor,
+    solvePushRingColor,
+    solvePickCube,
+    solvePickSphereColor,
+    solvePickRingColor,
+    solveStackCube,
+    solvePegInsertionSide,
+    solvePlugCharger,
+    solvePullCubeTool,
+    solveLiftPegUpright,
+    solvePullCube,
+    solvePullCubeColor,
+    solvePullSphereColor,
+    solvePullRingColor,
+    solveDrawTriangle,
+    solveDrawSVG,
+    solvePlaceSphere,
+    solveStackPyramid,
+)
 MP_SOLUTIONS = {
     "DrawTriangle-v1": solveDrawTriangle,
     "PickCube-v1": solvePickCube,
+    "PickCubeColor-v1": solvePickCube,
+    "PickSphereColor-v1": solvePickSphereColor,
+    "PickRingColor-v1": solvePickRingColor,
     "StackCube-v1": solveStackCube,
     "PegInsertionSide-v1": solvePegInsertionSide,
     "PlugCharger-v1": solvePlugCharger,
     "PlaceSphere-v1": solvePlaceSphere,
     "PushCube-v1": solvePushCube,
+    "PushCubeColor-v1": solvePushCubeColor,
+    "PushSphereColor-v1": solvePushSphereColor,
+    "PushRingColor-v1": solvePushRingColor,
     "PullCubeTool-v1": solvePullCubeTool,
     "LiftPegUpright-v1": solveLiftPegUpright,
     "PullCube-v1": solvePullCube,
+    "PullCubeColor-v1": solvePullCubeColor,
+    "PullSphereColor-v1": solvePullSphereColor,
+    "PullRingColor-v1": solvePullRingColor,
     "DrawSVG-v1" : solveDrawSVG,
     "StackPyramid-v1": solveStackPyramid,
 }
@@ -31,7 +61,8 @@ def parse_args(args=None):
     parser.add_argument("-n", "--num-traj", type=int, default=10, help="Number of trajectories to generate.")
     parser.add_argument("--only-count-success", action="store_true", help="If true, generates trajectories until num_traj of them are successful and only saves the successful trajectories/videos")
     parser.add_argument("--reward-mode", type=str)
-    parser.add_argument("-b", "--sim-backend", type=str, default="auto", help="Which simulation backend to use. Can be 'auto', 'cpu', 'gpu'")
+    parser.add_argument("-b", "--sim-backend", type=str, default="gpu", help="Which simulation backend to use. Can be 'auto', 'cpu', 'gpu'")
+    parser.add_argument("--render-backend", type=str, default="gpu", help="Render backend: 'cpu' or 'gpu'. Use --render-backend cpu if you see Vulkan/GPU segfaults (ManiSkill #540, #922).")
     parser.add_argument("--render-mode", type=str, default="rgb_array", help="can be 'sensors' or 'rgb_array' which only affect what is saved to videos")
     parser.add_argument("--vis", action="store_true", help="whether or not to open a GUI to visualize the solution live")
     parser.add_argument("--save-video", action="store_true", help="whether or not to save videos locally")
@@ -39,10 +70,18 @@ def parse_args(args=None):
     parser.add_argument("--shader", default="default", type=str, help="Change shader used for rendering. Default is 'default' which is very fast. Can also be 'rt' for ray tracing and generating photo-realistic renders. Can also be 'rt-fast' for a faster but lower quality ray-traced renderer")
     parser.add_argument("--record-dir", type=str, default="demos", help="where to save the recorded trajectories")
     parser.add_argument("--num-procs", type=int, default=1, help="Number of processes to use to help parallelize the trajectory replay process. This uses CPU multiprocessing and only works with the CPU simulation backend at the moment.")
+    parser.add_argument("--debug", action="store_true", help="Print progress before each step (to find where segfault occurs).")
     return parser.parse_args()
+
+def _dbg(args, msg: str) -> None:
+    if getattr(args, "debug", False):
+        print(f"[DEBUG] {msg}", flush=True)
 
 def _main(args, proc_id: int = 0, start_seed: int = 0) -> str:
     env_id = args.env_id
+    sim_backend = args.sim_backend
+    render_backend = args.render_backend
+    _dbg(args, f"Creating env (sim_backend={sim_backend}, render_backend={render_backend}) ...")
     env = gym.make(
         env_id,
         obs_mode=args.obs_mode,
@@ -51,8 +90,10 @@ def _main(args, proc_id: int = 0, start_seed: int = 0) -> str:
         sensor_configs=dict(shader_pack=args.shader),
         human_render_camera_configs=dict(shader_pack=args.shader),
         viewer_camera_configs=dict(shader_pack=args.shader),
-        sim_backend=args.sim_backend
+        sim_backend=sim_backend,
+        render_backend=render_backend,
     )
+    _dbg(args, "gym.make() done.")
     if env_id not in MP_SOLUTIONS:
         raise RuntimeError(f"No already written motion planning solutions for {env_id}. Available options are {list(MP_SOLUTIONS.keys())}")
 
@@ -63,6 +104,7 @@ def _main(args, proc_id: int = 0, start_seed: int = 0) -> str:
 
     if args.num_procs > 1:
         new_traj_name = new_traj_name + "." + str(proc_id)
+    _dbg(args, "Wrapping with RecordEpisode ...")
     env = RecordEpisode(
         env,
         output_dir=osp.join(args.record_dir, env_id, "motionplanning"),
@@ -75,7 +117,10 @@ def _main(args, proc_id: int = 0, start_seed: int = 0) -> str:
     )
     output_h5_path = env._h5_file.filename
     solve = MP_SOLUTIONS[env_id]
-    print(f"Motion Planning Running on {env_id}")
+    _dbg(args, "RecordEpisode done.")
+    if args.debug:
+        env.unwrapped._debug_motionplan = True
+    print(f"Motion Planning Running on {env_id}", flush=True)
     pbar = tqdm(range(args.num_traj), desc=f"proc_id: {proc_id}")
     seed = start_seed
     successes = []
@@ -84,7 +129,9 @@ def _main(args, proc_id: int = 0, start_seed: int = 0) -> str:
     passed = 0
     while True:
         try:
+            _dbg(args, f"Calling solve(env, seed={seed}) ...")
             res = solve(env, seed=seed, debug=False, vis=True if args.vis else False)
+            _dbg(args, "solve() returned.")
         except Exception as e:
             print(f"Cannot find valid solution because of an error in motion planning solution: {e}")
             res = -1
@@ -130,7 +177,8 @@ def main(args):
             raise ValueError("Number of trajectories should be greater than or equal to number of processes")
         args.num_traj = args.num_traj // args.num_procs
         seeds = [*range(0, args.num_procs * args.num_traj, args.num_traj)]
-        pool = mp.Pool(args.num_procs)
+        ctx = mp.get_context("spawn")
+        pool = ctx.Pool(args.num_procs)
         proc_args = [(deepcopy(args), i, seeds[i]) for i in range(args.num_procs)]
         res = pool.starmap(_main, proc_args)
         pool.close()
@@ -148,6 +196,7 @@ def main(args):
 
 if __name__ == "__main__":
     # start = time.time()
-    mp.set_start_method("spawn")
+    # Only set start method when using multiple processes; avoid when num_procs==1 to prevent
+    # multiprocessing/semaphore interaction with SAPIEN/PhysX that can cause segfaults.
     main(parse_args())
     # print(f"Total time taken: {time.time() - start}")

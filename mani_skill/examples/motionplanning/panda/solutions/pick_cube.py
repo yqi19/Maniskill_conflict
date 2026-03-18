@@ -7,8 +7,14 @@ from mani_skill.examples.motionplanning.panda.motionplanner import \
 from mani_skill.examples.motionplanning.base_motionplanner.utils import (
     compute_grasp_info_by_obb, get_actor_obb)
 
-def solve(env: PickCubeEnv, seed=None, debug=False, vis=False):
-    env.reset(seed=seed)
+def solve(env: PickCubeEnv, seed=None, debug=False, vis=False, options=None):
+    # Optional debug: set env.unwrapped._debug_motionplan = True from run.py to get prints
+    _debug = getattr(env.unwrapped, "_debug_motionplan", False)
+    if _debug:
+        print("[DEBUG] solve: env.reset(seed=%s) ..." % seed, flush=True)
+    env.reset(seed=seed, options=options or {})
+    if _debug:
+        print("[DEBUG] solve: env.reset() done, creating planner ...", flush=True)
     planner = PandaArmMotionPlanningSolver(
         env,
         debug=debug,
@@ -17,12 +23,16 @@ def solve(env: PickCubeEnv, seed=None, debug=False, vis=False):
         visualize_target_grasp_pose=vis,
         print_env_info=False,
     )
+    if _debug:
+        print("[DEBUG] solve: planner created, get_actor_obb ...", flush=True)
 
     FINGER_LENGTH = 0.025
     env = env.unwrapped
 
     # retrieves the object oriented bounding box (trimesh box object)
     obb = get_actor_obb(env.cube)
+    if _debug:
+        print("[DEBUG] solve: obb done, move_to_pose (reach) ...", flush=True)
 
     approaching = np.array([0, 0, -1])
     # get transformation matrix of the tcp pose, is default batched and on torch

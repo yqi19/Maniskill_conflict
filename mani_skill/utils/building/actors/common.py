@@ -166,6 +166,58 @@ def build_sphere(
     return _build_by_type(builder, name, body_type, scene_idxs, initial_pose)
 
 
+def build_ring(
+    scene: ManiSkillScene,
+    radius: float,
+    half_height: float,
+    color,
+    name: str,
+    body_type: str = "dynamic",
+    add_collision: bool = True,
+    scene_idxs: Optional[Array] = None,
+    initial_pose: Optional[Union[Pose, sapien.Pose]] = None,
+    inner_radius: Optional[float] = None,
+    num_segments: int = 16,
+):
+    """Build a ring for tabletop tasks. Lay flat on table.
+    If inner_radius is None or 0 or >= radius: solid disc (one cylinder).
+    If 0 < inner_radius < radius: hollow ring (center is empty), made of num_segments cylinders.
+    """
+    mat = sapien.render.RenderMaterial(base_color=color)
+    builder = scene.create_actor_builder()
+    if inner_radius is None or inner_radius <= 0 or inner_radius >= radius:
+        # solid disc
+        if add_collision:
+            builder.add_cylinder_collision(radius=radius, half_length=half_height)
+        builder.add_cylinder_visual(
+            radius=radius,
+            half_length=half_height,
+            material=mat,
+        )
+    else:
+        # hollow ring: N segments along circle
+        mid_r = (radius + inner_radius) * 0.5
+        seg_radius = (radius - inner_radius) * 0.5
+        for i in range(num_segments):
+            angle = i * (2 * np.pi / num_segments)
+            px = mid_r * np.cos(angle)
+            py = mid_r * np.sin(angle)
+            pose = sapien.Pose(p=[px, py, 0])
+            if add_collision:
+                builder.add_cylinder_collision(
+                    pose=pose,
+                    radius=seg_radius,
+                    half_length=half_height,
+                )
+            builder.add_cylinder_visual(
+                pose=pose,
+                radius=seg_radius,
+                half_length=half_height,
+                material=mat,
+            )
+    return _build_by_type(builder, name, body_type, scene_idxs, initial_pose)
+
+
 def build_red_white_target(
     scene: ManiSkillScene,
     radius: float,

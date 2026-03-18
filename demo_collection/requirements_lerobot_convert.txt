@@ -1,0 +1,8 @@
+# 仅用于「ManiSkill H5 -> LeRobot」转换环境，与 maniskill39 分离，避免依赖冲突。
+# 用法：新建环境后 pip install -r demo_collection/requirements_lerobot_convert.txt
+# 然后在该环境下运行：python demo_collection/convert_maniskill_to_lerobot.py
+lerobot>=0.4
+h5py
+numpy
+Pillow
+tqdm

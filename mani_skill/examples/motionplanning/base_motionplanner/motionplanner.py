@@ -56,6 +56,14 @@ class BaseMotionPlanningSolver:
         move_group = self.MOVE_GROUP if hasattr(self, "MOVE_GROUP") else "eef"
         link_names = [link.get_name() for link in self.robot.get_links()]
         joint_names = [joint.get_name() for joint in self.robot.get_active_joints()]
+        # Known issue: mplib.Planner() can segfault during ArticulatedModel init (ManiSkill #1100).
+        # If you see "creating planner" then segfault, the crash is inside mplib's C++ extension.
+        _debug = getattr(self.base_env, "_debug_motionplan", False)
+        if _debug:
+            print("[DEBUG] setup_planner: about to call mplib.Planner(...)", flush=True)
+        
+        # The error is caused by mplib.Planner() segfaulting during ArticulatedModel init (ManiSkill #1100).
+        # is there any relevant issues reported in official maniskill repo?
         planner = mplib.Planner(
             urdf=self.env_agent.urdf_path,
             srdf=self.env_agent.urdf_path.replace(".urdf", ".srdf"),
@@ -63,6 +71,9 @@ class BaseMotionPlanningSolver:
             user_joint_names=joint_names,
             move_group=move_group,
         )
+
+        if _debug:
+            print("[DEBUG] planner.set_base_pose: about to call planner.set_base_pose(...)", flush=True)
         planner.set_base_pose(np.hstack([self.base_pose.p, self.base_pose.q]))
         planner.joint_vel_limits = np.asarray(planner.joint_vel_limits) * self.joint_vel_limits
         planner.joint_acc_limits = np.asarray(planner.joint_acc_limits) * self.joint_acc_limits

@@ -37,6 +37,27 @@ imgui.ini
 /videos
 /examples/benchmarking/videos
 
+# --- Large data / datasets / local experiments (do not commit) ---
+/example/
+/example_hf_dataset/
+/exp_data/
+/frames/
+/velocity/
+/wandb/
+/runs/
+/checkpoints/
+*.zip
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.mp4
+*.avi
+
 # benchmarking
 /benchmark_results
 /mani_skill/examples/benchmarking/benchmark_results

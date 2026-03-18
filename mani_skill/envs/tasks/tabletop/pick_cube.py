@@ -43,7 +43,7 @@ class PickCubeEnv(BaseEnv):
     ]
     agent: Union[Panda, Fetch, XArm6Robotiq, SO100, WidowXAI]
     goal_thresh = 0.025
-    cube_spawn_half_size = 0.05
+    cube_spawn_half_size = 0.07
     cube_spawn_center = (0, 0)
 
     def __init__(self, *args, robot_uids="panda", robot_init_qpos_noise=0.02, **kwargs):
@@ -68,7 +68,7 @@ class PickCubeEnv(BaseEnv):
         pose = sapien_utils.look_at(
             eye=self.sensor_cam_eye_pos, target=self.sensor_cam_target_pos
         )
-        return [CameraConfig("base_camera", pose, 128, 128, np.pi / 2, 0.01, 100)]
+        return [CameraConfig("base_camera", pose, 256, 256, np.pi / 2, 0.01, 100)]
 
     @property
     def _default_human_render_camera_configs(self):

@@ -188,10 +188,17 @@ python -m mani_skill.trajectory.convert_to_lerobot \
   --chunks-size 500 \
   --robot-type panda
 
+# When H5 was recorded with obs_mode="none" (no RGB in H5), use --video-dir to load from per-episode MP4s (0.mp4, 1.mp4, ...)
+python -m mani_skill.trajectory.convert_to_lerobot \
+  --traj-path demos/PickCubeColor-v1/motionplanning/20260315_202148.h5 \
+  --output-dir lerobot_pick_cube \
+  --video-dir demos/PickCubeColor-v1/motionplanning \
+  --task-name "Pick cube"
+
 # See all options
 python -m mani_skill.trajectory.convert_to_lerobot -h
 ```
-> **_NOTE:_**  The script requires ```trajectory.h5``` and ```trajectory.json``` to be both under the same directory.
+> **_NOTE:_**  The script requires ```trajectory.h5``` and ```trajectory.json``` to be both under the same directory. If the H5 contains no RGB (e.g. recorded with `obs_mode="none"`), pass `--video-dir` pointing to the directory that contains `0.mp4`, `1.mp4`, ... (one MP4 per episode).
 
 <details><summary>Click here to see the converter options</summary>
 
@@ -206,6 +213,7 @@ python -m mani_skill.trajectory.convert_to_lerobot -h
 │ --image-size STR        Output image size as WIDTHxHEIGHT or single value for square │
 │                         (default: 640x480)                                            │
 │ --robot-type {None}|STR Robot type (default: auto-detected, e.g., "panda", "ur5")    │
+│ --video-dir {None}|STR If H5 has no RGB, load from this dir (0.mp4, 1.mp4, ...)     │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

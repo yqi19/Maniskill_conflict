@@ -54,6 +54,9 @@ class Args:
     robot_type: Optional[str] = None
     """Robot type (default: auto-detected, e.g., "panda", "ur5")"""
 
+    video_dir: Optional[str] = None
+    """If H5 has no RGB in obs, load frames from this dir: {video_dir}/{episode_index}.mp4 (e.g. motionplanning/ with 0.mp4, 1.mp4, ...)"""
+
 
 def load_metadata(h5_file: Path) -> Dict[str, Any]:
     json_file = h5_file.with_suffix('.json')
@@ -76,7 +79,30 @@ def detect_rgb_cameras(obs_group: h5py.Group) -> List[str]:
     return cameras
 
 
-def load_trajectory_from_h5(h5_file: Path) -> Tuple[List[Dict[str, np.ndarray]], Dict[str, Any]]:
+def load_frames_from_mp4(video_path: Path, max_frames: Optional[int] = None) -> np.ndarray:
+    """Load RGB frames from an MP4 file. Returns [N, H, W, 3] uint8. If max_frames set, take first max_frames."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Cannot open video: {video_path}")
+    frames = []
+    while True:
+        ret, bgr = cap.read()
+        if not ret:
+            break
+        if max_frames is not None and len(frames) >= max_frames:
+            break
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        frames.append(rgb)
+    cap.release()
+    if not frames:
+        raise ValueError(f"No frames in video: {video_path}")
+    return np.stack(frames, axis=0)
+
+
+def load_trajectory_from_h5(
+    h5_file: Path,
+    video_dir: Optional[Path] = None,
+) -> Tuple[List[Dict[str, np.ndarray]], Dict[str, Any]]:
     if not h5_file.exists():
         raise FileNotFoundError(f"HDF5 file not found: {h5_file}")
         
@@ -94,6 +120,11 @@ def load_trajectory_from_h5(h5_file: Path) -> Tuple[List[Dict[str, np.ndarray]],
         action_dim = actions.shape[1]
         
         rgb_cameras = detect_rgb_cameras(first_traj['obs']) if 'obs' in first_traj else []
+        use_video_dir = False
+        if not rgb_cameras and video_dir is not None and video_dir.exists():
+            rgb_cameras = ["main"]
+            use_video_dir = True
+            logger.info("No RGB in H5; will load from --video-dir (camera key: main)")
         
         state_dim = None
         if 'obs' in first_traj and 'agent' in first_traj['obs'] and 'qpos' in first_traj['obs']['agent']:
@@ -102,15 +133,22 @@ def load_trajectory_from_h5(h5_file: Path) -> Tuple[List[Dict[str, np.ndarray]],
         
         logger.info(f"Detected: action_dim={action_dim}, state_dim={state_dim}, cameras={rgb_cameras}")
         
-        for traj_key in traj_keys:
+        for ep_idx, traj_key in enumerate(traj_keys):
             traj = f[traj_key]
             actions = traj['actions'][:]
             episode_data = {'actions': actions}
             
-            if rgb_cameras and 'obs' in traj:
+            if rgb_cameras and not use_video_dir and 'obs' in traj:
                 for camera_name in rgb_cameras:
                     rgb = traj['obs']['sensor_data'][camera_name]['rgb'][:]
                     episode_data[f'rgb_{camera_name}'] = rgb[:len(actions)]
+            elif use_video_dir and rgb_cameras:
+                video_path = video_dir / f"{ep_idx}.mp4"
+                if video_path.exists():
+                    frames = load_frames_from_mp4(video_path, max_frames=len(actions) + 1)
+                    episode_data['rgb_main'] = frames[:len(actions)]
+                else:
+                    logger.warning("Video not found: %s, skipping images for this episode", video_path)
             
             if state_dim and 'obs' in traj:
                 qpos = traj['obs']['agent']['qpos'][:]
@@ -479,7 +517,8 @@ def main(args: Args):
     
     try:
         logger.info(f"Loading trajectories from {input_path}")
-        episodes, info = load_trajectory_from_h5(input_path)
+        video_dir = Path(args.video_dir) if args.video_dir else None
+        episodes, info = load_trajectory_from_h5(input_path, video_dir=video_dir)
         logger.info(f"Found {len(episodes)} episodes")
         
         task_name = args.task_name
