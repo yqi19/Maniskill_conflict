@@ -10,7 +10,6 @@ cd "$(dirname "$0")/.."
 # =============================================================================
 
 # conda activate maniskill39
-
 EXP_BASE=exp_data
 RUN_NAME=verb_color_1
 RECORD_DIR=${EXP_BASE}/${RUN_NAME}/demos
