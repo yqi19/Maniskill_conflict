@@ -2,24 +2,23 @@
 """
 Motion planning for Verb × Color × Shape tabletop envs.
 
-  Verb:   pick | push | pull
-  Color:  red | yellow | blue  (object_color_id 0, 1, 2)
-  Shape:  cube | sphere | ring
+Legacy (unchanged env ids):  cube/sphere + red/yellow/blue + pick/push/pull → *CubeColor-v1 / *SphereColor-v1.
+
+Extended:  VerbObjectColor-v1 — verbs lift|pick|pick_up, grasp|press, push, pull, rotate, slide, nudge, touch;
+           colors red,yellow,blue,orange,green,black; shapes cube,sphere,cup,ring,car,pyramid,star (cup/car from ``asset/*.obj``);
+           ``--task-difficulty`` > 1 tightens success / layout. Aliases: can|cylinder|mug→cup.
 
 Output: demos/<env_id>/motionplanning/
 
 CLI:
-  python scripts/run_verb_color_shape_motion_planning.py --verb push --color red --shape cube
-  python scripts/run_verb_color_shape_motion_planning.py --verb pick --color yellow --shape sphere --obj-xy 0.05 0.0 -n 5
-  python scripts/run_verb_color_shape_motion_planning.py --verb pull --color blue --shape cube --obj-xy-range -0.1 0.1 -0.1 0.1 --only-count-success -n 10
+  python scripts/run_verb_color_shape_motion_planning.py --verb push --color orange --shape ring
+  python scripts/run_verb_color_shape_motion_planning.py --verb rotate --color black --shape cube --distractor-max 0
+  python scripts/visualize_verb_object_samples.py --verb touch --shape cup -n 2
 
-Programmatic:
-  from scripts.run_verb_color_shape_motion_planning import run_verb_color_shape_motion_planning
-  run_verb_color_shape_motion_planning(verb="push", color="yellow", shape="sphere", save_video=True)
-
-Run from ManiSkill repo root. Use: pip install -e .  (or PYTHONPATH)
-If mplib segfaults, use -b cpu --render-backend cpu.
+If mplib segfaults: -b cpu --render-backend cpu.
 """
+from __future__ import annotations
+
 import argparse
 import os
 import sys
@@ -38,41 +37,92 @@ import mani_skill.envs  # noqa: F401
 from mani_skill.examples.motionplanning.panda.run import MP_SOLUTIONS
 from mani_skill.utils.wrappers.record import RecordEpisode
 
-# Verb × Shape -> env_id (cube, sphere, ring all have motion planning solvers)
-VERBS = ("pick", "push", "pull")
-COLORS = ("red", "yellow", "blue")
-SHAPES_MP = ("cube", "sphere", "ring")
+# Legacy: ring + 3 colors + pick/push/pull only (original *Color-v1 envs)
+LEGACY_VERBS = ("pick", "push", "pull")
+LEGACY_COLORS = ("red", "yellow", "blue")
+# Legacy tabletop *Color-v1 envs (ring always uses VerbObjectColor-v1 below).
+LEGACY_SHAPES = ("cube", "sphere")
 
-COLOR_TO_ID = {"red": 0, "yellow": 1, "blue": 2}
-COLOR_NAMES = {0: "red", 1: "yellow", 2: "blue"}
+# Extended: VerbObjectColor-v1 (8 verbs × 6 colors × 7 shapes; distractors 0–3)
+EXT_VERBS = ("lift", "grasp", "push", "pull", "rotate", "slide", "nudge", "touch")
+EXT_COLORS = ("red", "yellow", "blue", "orange", "green", "black")
+EXT_SHAPES = ("cube", "sphere", "cup", "ring", "car", "pyramid", "star")
+
+COLOR_TO_ID = {name: i for i, name in enumerate(EXT_COLORS)}
+COLOR_NAMES = {i: name for i, name in enumerate(EXT_COLORS)}
 
 VERB_SHAPE_TO_ENV_ID = {
     ("pick", "cube"): "PickCubeColor-v1",
     ("pick", "sphere"): "PickSphereColor-v1",
-    ("pick", "ring"): "PickRingColor-v1",
     ("push", "cube"): "PushCubeColor-v1",
     ("push", "sphere"): "PushSphereColor-v1",
-    ("push", "ring"): "PushRingColor-v1",
     ("pull", "cube"): "PullCubeColor-v1",
     ("pull", "sphere"): "PullSphereColor-v1",
-    ("pull", "ring"): "PullRingColor-v1",
 }
 
 
-def get_env_id_and_color(verb: str, color: str, shape: str) -> tuple[str, int]:
-    """(verb, color, shape) -> (env_id, object_color_id). Cube, sphere, ring supported for MP."""
-    verb = verb.lower().strip()
+def _legacy_verb_key(verb: str) -> str:
+    """Normalize only for routing to legacy *Color-v1 envs (pick stays pick)."""
+    v = verb.lower().strip().replace(" ", "_").replace("-", "_")
+    if v in ("pick_up", "pickup"):
+        return "pick"
+    return v
+
+
+def _verb_for_verb_object_color(verb: str) -> str:
+    """CLI aliases for VerbObjectColor-v1 (pick→lift, press→grasp)."""
+    v = _legacy_verb_key(verb)
+    if v == "pick":
+        return "lift"
+    if v == "press":
+        return "grasp"
+    return v
+
+
+def get_env_id_and_color(
+    verb: str,
+    color: str,
+    shape: str,
+    distractor_max: int = 3,
+    task_difficulty: float = 1.0,
+) -> tuple[str, int, dict]:
+    """Returns (env_id, object_color_id, extra_make_kwargs). extra_make_kwargs empty for legacy."""
+    v_key = _legacy_verb_key(verb)
+    verb_voc = _verb_for_verb_object_color(verb)
     color = color.lower().strip()
     shape = shape.lower().strip()
-    if verb not in VERBS:
-        raise ValueError(f"verb must be one of {VERBS}, got {verb!r}")
-    if color not in COLORS:
-        raise ValueError(f"color must be one of {COLORS}, got {color!r}")
-    if shape not in SHAPES_MP:
-        raise ValueError(f"shape must be one of {SHAPES_MP}, got {shape!r}")
-    env_id = VERB_SHAPE_TO_ENV_ID[(verb, shape)]
+    if shape in ("can", "cylinder", "mug"):
+        shape = "cup"
+    if color not in COLOR_TO_ID:
+        raise ValueError(f"color must be one of {EXT_COLORS}, got {color!r}")
     color_id = COLOR_TO_ID[color]
-    return env_id, color_id
+
+    use_legacy = (
+        shape in ("cube", "sphere")
+        and color in LEGACY_COLORS
+        and v_key in LEGACY_VERBS
+    )
+    if use_legacy:
+        env_id = VERB_SHAPE_TO_ENV_ID[(v_key, shape)]
+        return env_id, color_id, {}
+
+    if verb_voc not in EXT_VERBS:
+        raise ValueError(
+            f"verb must be one of {EXT_VERBS} (or pick/pick_up/press), got {verb!r}"
+        )
+    if shape not in EXT_SHAPES:
+        raise ValueError(
+            f"shape must be one of {EXT_SHAPES} (legacy envs: cube/sphere + red/yellow/blue + pick/push/pull), got {shape!r}"
+        )
+
+    extra = dict(
+        verb=verb_voc,
+        object_shape=shape,
+        object_color_id=color_id,
+        distractor_max=max(0, min(3, int(distractor_max))),
+        task_difficulty=float(task_difficulty),
+    )
+    return "VerbObjectColor-v1", color_id, extra
 
 
 def run_verb_color_shape_motion_planning(
@@ -94,15 +144,19 @@ def run_verb_color_shape_motion_planning(
     object_sizes_path: str = None,
     traj_name: str = None,
     debug: bool = False,
+    distractor_max: int = 3,
+    num_distractors: int | None = None,
+    object_size_jiggle: float = 0.2,
+    task_difficulty: float = 1.0,
     **kwargs,
 ):
     """
     Run motion planning on a Verb×Color×Shape env (cube, sphere, ring).
 
     Args:
-        verb: pick | push | pull
-        color: red | yellow | blue
-        shape: cube | sphere | ring
+        verb: lift | grasp | push | pull | rotate | slide | nudge | touch (CLI: pick→lift, press→grasp)
+        color: red | yellow | blue | orange | green | black
+        shape: cube | sphere | cup | ring | car | pyramid | star
         obj_xy: optional [x, y] to fix object spawn
         obj_xy_range: optional ((x_min, x_max), (y_min, y_max)) to sample object xy
         num_traj: number of trajectories (or number of successful when only_count_success)
@@ -116,11 +170,18 @@ def run_verb_color_shape_motion_planning(
         obs_mode: env obs_mode (default "none")
         object_sizes_path: optional path to .txt with object sizes (default: tabletop/object_sizes_default.txt)
         traj_name: base name for trajectory .h5/.json (default: timestamp like 20260315_123456). Videos will be 0.mp4, 1.mp4, ... in same dir.
+        num_distractors: if set (0–3), passed to ``reset(..., options)`` so each episode uses exactly this many distractors.
 
     Returns:
         output_h5_path or None
     """
-    env_id, color_id = get_env_id_and_color(verb, color, shape)
+    env_id, color_id, extra_make = get_env_id_and_color(
+        verb,
+        color,
+        shape,
+        distractor_max=distractor_max,
+        task_difficulty=task_difficulty,
+    )
     if env_id not in MP_SOLUTIONS:
         raise RuntimeError(f"No motion planning solver for {env_id}. Available: {list(MP_SOLUTIONS.keys())}")
 
@@ -130,8 +191,12 @@ def run_verb_color_shape_motion_planning(
         render_mode="rgb_array",
         sim_backend=sim_backend,
         render_backend=render_backend,
-        object_color_id=color_id,
     )
+    if env_id == "VerbObjectColor-v1":
+        make_kw.update(extra_make)
+        make_kw["object_size_jiggle"] = float(object_size_jiggle)
+    else:
+        make_kw["object_color_id"] = color_id
     if object_sizes_path is not None:
         make_kw["object_sizes_path"] = object_sizes_path
     env = gym.make(env_id, **make_kw)
@@ -168,6 +233,8 @@ def run_verb_color_shape_motion_planning(
     )
     while (only_count_success and passed < num_traj) or (not only_count_success and attempt < num_traj):
         options = {}
+        if num_distractors is not None:
+            options["num_distractors"] = int(num_distractors)
         if obj_xy_range is not None:
             (x_min, x_max), (y_min, y_max) = obj_xy_range
             x = float(rng.uniform(x_min, x_max))
@@ -220,28 +287,26 @@ def run_verb_color_shape_motion_planning(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Motion planning for Verb×Color×Shape (pick/push/pull × red/yellow/blue × cube/sphere)"
+        description="Motion planning: legacy ring+3colors, or extended VerbObjectColor-v1 (8 verbs × 6 colors × 7 shapes + distractors)."
     )
     parser.add_argument(
         "--verb",
         type=str,
         required=True,
-        choices=VERBS,
-        help="Verb: pick, push, or pull",
+        help="Verb: lift|pick|pick_up, grasp|press, push, pull, rotate, slide, nudge, touch",
     )
     parser.add_argument(
         "--color",
         type=str,
         default="red",
-        choices=COLORS,
-        help="Object color: red, yellow, blue",
+        choices=EXT_COLORS,
+        help="Object color",
     )
     parser.add_argument(
         "--shape",
         type=str,
         required=True,
-        choices=SHAPES_MP,
-        help="Object shape: cube, sphere, or ring",
+        help="Shapes: cube, sphere, cup, ring, car, pyramid, star (aliases: can|cylinder|mug→cup)",
     )
     parser.add_argument(
         "--obj-xy",
@@ -325,6 +390,26 @@ def main():
         action="store_true",
         help="Print progress before mplib.Planner() and other steps (to locate segfault; see ManiSkill #1100).",
     )
+    parser.add_argument(
+        "--distractor-max",
+        type=int,
+        default=3,
+        help="VerbObjectColor-v1 only: max distractors (0–3). Episode samples actual count in [0, max].",
+    )
+    parser.add_argument(
+        "--object-size-jiggle",
+        type=float,
+        default=0.2,
+        metavar="J",
+        help="VerbObjectColor-v1 only: each object scale ~ Uniform[1-J,1+J] at scene build (default 0.2). Use 0 to disable.",
+    )
+    parser.add_argument(
+        "--task-difficulty",
+        type=float,
+        default=1.0,
+        metavar="D",
+        help="VerbObjectColor-v1: 1.0=baseline; >1 harder (larger required motion, tighter spawn, more jiggle scale).",
+    )
     args = parser.parse_args()
 
     obj_xy_range = None
@@ -349,6 +434,9 @@ def main():
         object_sizes_path=args.object_sizes,
         traj_name=args.traj_name,
         debug=args.debug,
+        distractor_max=args.distractor_max,
+        object_size_jiggle=args.object_size_jiggle,
+        task_difficulty=args.task_difficulty,
     )
 
 

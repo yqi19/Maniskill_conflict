@@ -30,6 +30,7 @@ class PullCubeToolEnv(BaseEnv):
 
     **Success Conditions**
     - The cube's xy position is within the goal region of the arm's base (marked by reachability)
+    - The cube remains near the table surface (not lifted away with the tool / gripper)
     """
 
     _sample_video_link = "https://github.com/haosulab/ManiSkill/raw/main/figures/environment_demos/PullCubeTool-v1_rt.mp4"
@@ -200,6 +201,9 @@ class PullCubeToolEnv(BaseEnv):
 
         # Success condition - cube is pulled close enough
         cube_pulled_close = cube_to_base_dist < 0.6
+        cube_rest_z = self.cube_size / 2 + 0.015
+        on_table = cube_pos[..., 2] < cube_rest_z + 5e-3
+        cube_pulled_close = cube_pulled_close & on_table
 
         workspace_center = robot_base_pos.clone()
         workspace_center[:, 0] += self.arm_reach * 0.1

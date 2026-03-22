@@ -29,6 +29,7 @@ class PullCubeEnv(BaseEnv):
 
     **Success Conditions:**
     - the cube's xy position is within goal_radius (default 0.1) of the target's xy position by euclidean distance.
+    - the cube remains on the table (center height not above resting height), same idea as PushCube-v1.
     """
 
     _sample_video_link = "https://github.com/haosulab/ManiSkill/raw/main/figures/environment_demos/PullCube-v1_rt.mp4"
@@ -109,9 +110,10 @@ class PullCubeEnv(BaseEnv):
             )
             < self.goal_radius
         )
+        on_table = self.obj.pose.p[..., 2] < self.cube_half_size + 5e-3
 
         return {
-            "success": is_obj_placed,
+            "success": is_obj_placed & on_table,
         }
 
     def _get_obs_extra(self, info: dict):

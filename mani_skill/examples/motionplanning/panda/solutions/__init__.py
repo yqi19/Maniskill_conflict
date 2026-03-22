@@ -18,3 +18,4 @@ from .pull_ring_color import solve as solvePullRingColor
 from .draw_svg import solve as solveDrawSVG
 from .draw_triangle import solve as solveDrawTriangle
 from .stack_pyramid import solve as solveStackPyramid
+from .verb_object_color import solve as solveVerbObjectColor

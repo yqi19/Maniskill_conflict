@@ -12,11 +12,14 @@ OBJECT_COLORS = [
     [0, 0, 1, 1],   # 2: blue
 ]
 
-# Verb/Shape tabletop API: Red=0, Yellow=1, Blue=2 (same indices as color_id)
+# Verb/Shape tabletop API: 6 colors (object_color_id 0..5)
 OBJECT_COLORS_VERB = [
-    [1, 0, 0, 1],   # 0: red
-    [1, 1, 0, 1],   # 1: yellow
-    [0, 0, 1, 1],   # 2: blue
+    [1, 0, 0, 1],       # 0: red
+    [1, 1, 0, 1],       # 1: yellow
+    [0, 0, 1, 1],       # 2: blue
+    [1, 0.45, 0, 1],    # 3: orange
+    [0, 0.65, 0.2, 1],  # 4: green
+    [0.12, 0.12, 0.12, 1],  # 5: black (slightly off pure black for shading)
 ]
 
 PICK_CUBE_CONFIGS = {

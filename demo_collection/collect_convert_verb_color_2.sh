@@ -74,10 +74,10 @@ TASK_MAP=$(printf '{"%s":"%s","%s":"%s","%s":"%s"}' \
 # # Step 1: Motion planning（写入 RECORD_DIR/<env_id>/motionplanning/<TRAJ_NAME>.h5）
 # # -----------------------------------------------------------------------------
 # echo "=== Step 1: Motion planning -> ${RECORD_DIR} ==="
-# python scripts/run_verb_color_shape_motion_planning.py \
-#   --verb "${TASK1_VERB}" --color "${TASK1_COLOR}" --shape "${TASK1_SHAPE}" \
-#   --traj-name "${TRAJ_NAME}" --record-dir "${RECORD_DIR}" \
-#   --obj-xy-range ${OBJ_XY_RANGE} --only-count-success -n "${N_EPISODES}"
+python scripts/run_verb_color_shape_motion_planning.py \
+  --verb "${TASK1_VERB}" --color "${TASK1_COLOR}" --shape "${TASK1_SHAPE}" \
+  --traj-name "${TRAJ_NAME}" --record-dir "${RECORD_DIR}" \
+  --obj-xy-range ${OBJ_XY_RANGE} --only-count-success -n "${N_EPISODES}"
 
 # python scripts/run_verb_color_shape_motion_planning.py \
 #   --verb "${TASK2_VERB}" --color "${TASK2_COLOR}" --shape "${TASK2_SHAPE}" \

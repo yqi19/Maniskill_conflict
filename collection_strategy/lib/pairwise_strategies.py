@@ -1,0 +1,86 @@
+"""Pair lists for random / diagonal / L / ours over two 6×6 training factors."""
+from __future__ import annotations
+
+from typing import Literal
+
+from collection_strategy.lib.training_vocab import (
+    TRAINING_COLORS,
+    TRAINING_SHAPES,
+    TRAINING_VERBS,
+)
+
+Experiment = Literal["verb_color", "verb_object", "color_object"]
+Strategy = Literal["random", "diagonal", "L", "ours"]
+
+
+def _dedupe_pairs(pairs: list[tuple]) -> list[tuple]:
+    seen: set[tuple] = set()
+    out: list[tuple] = []
+    for p in pairs:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def pairs_diagonal(experiment: Experiment) -> list[tuple]:
+    """(i, i) for i in 0..5 — verb and color/shape indices match."""
+    if experiment == "verb_color":
+        return [(TRAINING_VERBS[i], TRAINING_COLORS[i]) for i in range(6)]
+    if experiment == "verb_object":
+        return [(TRAINING_VERBS[i], TRAINING_SHAPES[i]) for i in range(6)]
+    if experiment == "color_object":
+        return [(TRAINING_COLORS[i], TRAINING_SHAPES[i]) for i in range(6)]
+    raise ValueError(experiment)
+
+
+def pairs_L(experiment: Experiment, fixed_index: int = 0) -> list[tuple]:
+    """One full row + one full column in factor space (L shape), fixed index on both axes."""
+    fi = int(fixed_index) % 6
+    if experiment == "verb_color":
+        row = [(TRAINING_VERBS[fi], TRAINING_COLORS[j]) for j in range(6)]
+        col = [(TRAINING_VERBS[i], TRAINING_COLORS[fi]) for i in range(6)]
+        return _dedupe_pairs(row + col)
+    if experiment == "verb_object":
+        row = [(TRAINING_VERBS[fi], TRAINING_SHAPES[j]) for j in range(6)]
+        col = [(TRAINING_VERBS[i], TRAINING_SHAPES[fi]) for i in range(6)]
+        return _dedupe_pairs(row + col)
+    if experiment == "color_object":
+        row = [(TRAINING_COLORS[fi], TRAINING_SHAPES[j]) for j in range(6)]
+        col = [(TRAINING_COLORS[i], TRAINING_SHAPES[fi]) for i in range(6)]
+        return _dedupe_pairs(row + col)
+    raise ValueError(experiment)
+
+
+def pairs_ours(experiment: Experiment, fixed_index: int = 0) -> list[tuple]:
+    """Union of full diagonal with one \"spoke\" (deduped).
+
+    - ``verb_color`` / ``verb_object``: fix the **first** listed factor at ``fixed_index``,
+      sweep the second (verb fixed, vary color or shape).
+    - ``color_object``: fix **shape** at ``fixed_index``, sweep **colors** (per user spec),
+      plus diagonal.
+    """
+    fi = int(fixed_index) % 6
+    d = pairs_diagonal(experiment)
+    if experiment == "verb_color":
+        row = [(TRAINING_VERBS[fi], TRAINING_COLORS[j]) for j in range(6)]
+        return _dedupe_pairs(row + d)
+    if experiment == "verb_object":
+        row = [(TRAINING_VERBS[fi], TRAINING_SHAPES[j]) for j in range(6)]
+        return _dedupe_pairs(row + d)
+    if experiment == "color_object":
+        row = [(TRAINING_COLORS[j], TRAINING_SHAPES[fi]) for j in range(6)]
+        return _dedupe_pairs(row + d)
+    raise ValueError(experiment)
+
+
+def count_pairs(strategy: Strategy, experiment: Experiment, fixed_index: int = 0) -> int:
+    if strategy == "random":
+        raise ValueError("use --num-demos for random")
+    if strategy == "diagonal":
+        return 6
+    if strategy == "L":
+        return len(pairs_L(experiment, fixed_index))
+    if strategy == "ours":
+        return len(pairs_ours(experiment, fixed_index))
+    raise ValueError(strategy)

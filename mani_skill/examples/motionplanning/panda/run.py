@@ -30,6 +30,7 @@ from mani_skill.examples.motionplanning.panda.solutions import (
     solveDrawSVG,
     solvePlaceSphere,
     solveStackPyramid,
+    solveVerbObjectColor,
 )
 MP_SOLUTIONS = {
     "DrawTriangle-v1": solveDrawTriangle,
@@ -53,6 +54,7 @@ MP_SOLUTIONS = {
     "PullRingColor-v1": solvePullRingColor,
     "DrawSVG-v1" : solveDrawSVG,
     "StackPyramid-v1": solveStackPyramid,
+    "VerbObjectColor-v1": solveVerbObjectColor,
 }
 def parse_args(args=None):
     parser = argparse.ArgumentParser()

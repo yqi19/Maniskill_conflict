@@ -107,7 +107,9 @@ class PullCubeColorEnv(BaseEnv):
         obj_xy = self.obj.pose.p[..., :2]
         x_decreased = (self._obj_init_xy[..., 0] - obj_xy[..., 0]) >= self.x_delta_thresh
         y_same = torch.abs(obj_xy[..., 1] - self._obj_init_xy[..., 1]) < self.y_tolerance
-        is_success = x_decreased & y_same
+        # Same as PushCubeColor: object must stay on the table (not picked / lifted)
+        on_table = self.obj.pose.p[..., 2] < self.cube_half_size + 5e-3
+        is_success = x_decreased & y_same & on_table
         return {"success": is_success}
 
     def _get_obs_extra(self, info: dict):

@@ -26,3 +26,4 @@ from .pull_sphere_color import PullSphereColorEnv
 from .pick_up_ring_color import PickRingColorEnv
 from .push_ring_color import PushRingColorEnv
 from .pull_ring_color import PullRingColorEnv
+from .verb_object_color_env import VerbObjectColorEnv

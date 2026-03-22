@@ -55,7 +55,7 @@ class PickCubeColorEnv(BaseEnv):
 
     def __init__(self, *args, robot_uids="panda_wristcam", robot_init_qpos_noise=0.02, object_color_id=0, show_goal_site=False, **kwargs):
         self.robot_init_qpos_noise = robot_init_qpos_noise
-        self.object_color_id = object_color_id  # 0=red, 1=yellow, 2=blue
+        self.object_color_id = object_color_id  # 0..5 see OBJECT_COLORS_VERB in pick_cube_cfgs
         self.show_goal_site = show_goal_site  # if False, hide the green goal sphere in render (default no viz)
         self.object_color = OBJECT_COLORS_VERB[object_color_id]
         cfg = dict(PICK_CUBE_CONFIGS.get(robot_uids, PICK_CUBE_CONFIGS["panda_wristcam"]))
