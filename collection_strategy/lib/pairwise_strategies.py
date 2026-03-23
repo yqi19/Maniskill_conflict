@@ -55,28 +55,27 @@ def pairs_L(experiment: Experiment, fixed_index: int = 0) -> list[tuple]:
 def pairs_ours(experiment: Experiment, fixed_index: int = 0) -> list[tuple]:
     """Union of full diagonal with one \"spoke\" (deduped).
 
-    - ``verb_color`` / ``verb_object``: fix the **first** listed factor at ``fixed_index``,
-      sweep the second (verb fixed, vary color or shape).
-    - ``color_object``: fix **shape** at ``fixed_index``, sweep **colors** (per user spec),
-      plus diagonal.
+    - ``verb_color``: fix **color** at ``fixed_index``, sweep **verbs**; plus diagonal.
+    - ``verb_object``: fix **shape** at ``fixed_index``, sweep **verbs**; plus diagonal.
+    - ``color_object``: fix **color** at ``fixed_index``, sweep **shapes**; plus diagonal.
     """
     fi = int(fixed_index) % 6
     d = pairs_diagonal(experiment)
     if experiment == "verb_color":
-        row = [(TRAINING_VERBS[fi], TRAINING_COLORS[j]) for j in range(6)]
-        return _dedupe_pairs(row + d)
+        spoke = [(TRAINING_VERBS[j], TRAINING_COLORS[fi]) for j in range(6)]
+        return _dedupe_pairs(spoke + d)
     if experiment == "verb_object":
-        row = [(TRAINING_VERBS[fi], TRAINING_SHAPES[j]) for j in range(6)]
-        return _dedupe_pairs(row + d)
+        spoke = [(TRAINING_VERBS[j], TRAINING_SHAPES[fi]) for j in range(6)]
+        return _dedupe_pairs(spoke + d)
     if experiment == "color_object":
-        row = [(TRAINING_COLORS[j], TRAINING_SHAPES[fi]) for j in range(6)]
-        return _dedupe_pairs(row + d)
+        spoke = [(TRAINING_COLORS[fi], TRAINING_SHAPES[j]) for j in range(6)]
+        return _dedupe_pairs(spoke + d)
     raise ValueError(experiment)
 
 
 def count_pairs(strategy: Strategy, experiment: Experiment, fixed_index: int = 0) -> int:
     if strategy == "random":
-        raise ValueError("use --num-demos for random")
+        raise ValueError("random has no fixed discrete support; use --num-demos only")
     if strategy == "diagonal":
         return 6
     if strategy == "L":

@@ -2,6 +2,8 @@
 
 Sweeps **6 verbs** × **6 shapes**. Third factor **color** is uniform over `red`, `yellow`, `blue` each episode.
 
+**ours:** `--fixed-index` picks which **shape** is fixed; the spoke runs all **verbs** (then ∪ diagonal). It does **not** fix verb.
+
 Run from **ManiSkill repo root**:
 
 ```bash

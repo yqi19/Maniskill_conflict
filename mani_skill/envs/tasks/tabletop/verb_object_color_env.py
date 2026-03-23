@@ -260,8 +260,13 @@ class VerbObjectColorEnv(BaseEnv):
                 add_collision=False,
                 initial_pose=sapien.Pose(),
             )
+            # GPU sim: hide_visual() reads cuda_rigid_body_data via .pose, not valid during _load_scene.
+            self._goal_site_hide_after_episode_init = False
             if not self.show_goal_site:
-                self.goal_site.hide_visual()
+                if self.scene.gpu_sim_enabled:
+                    self._goal_site_hide_after_episode_init = True
+                else:
+                    self.goal_site.hide_visual()
 
         self.distractor_actors = []
         self._distractor_rest_z = []
@@ -316,6 +321,9 @@ class VerbObjectColorEnv(BaseEnv):
                 gq = torch.zeros((b, 4), device=self.device)
                 gq[:, 0] = 1.0
                 self.goal_site.set_pose(Pose.create_from_pq(p=goal_xyz, q=gq))
+                if getattr(self, "_goal_site_hide_after_episode_init", False):
+                    self.goal_site.hide_visual()
+                    self._goal_site_hide_after_episode_init = False
 
             # Distractor count 0..distractor_max (same for all parallel envs this step)
             if options and "num_distractors" in options:

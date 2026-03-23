@@ -69,8 +69,10 @@ def solve(env, seed=None, debug=False, vis=False, options=None):
     else:
         grasp_pose = None
 
-    # --- push / pull: closed gripper, no pre-grasp ---
-    if verb in ("push", "pull", "slide", "nudge"):
+    # --- push / pull / nudge: closed gripper from the side (no OBB grasp sequence).
+    # slide is grasp-then-+y like lift/rotate; it opens/closes in its own branch — do not close here
+    # or the demo starts with a spurious close→open.
+    if verb in ("push", "pull", "nudge"):
         planner.close_gripper()
         init_xy = u._obj_init_xy[0].cpu().numpy()
         obj_z = float(u.obj.pose.p[0, 2].cpu().numpy())

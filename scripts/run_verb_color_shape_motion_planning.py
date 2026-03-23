@@ -23,6 +23,7 @@ import argparse
 import os
 import sys
 import time
+from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
@@ -134,6 +135,7 @@ def run_verb_color_shape_motion_planning(
     obj_xy_range=None,
     num_traj: int = 1,
     only_count_success: bool = False,
+    max_attempts: int | None = 3,
     seed_start: int = 0,
     sim_backend: str = "cpu",
     render_backend: str = "cpu",
@@ -161,6 +163,7 @@ def run_verb_color_shape_motion_planning(
         obj_xy_range: optional ((x_min, x_max), (y_min, y_max)) to sample object xy
         num_traj: number of trajectories (or number of successful when only_count_success)
         only_count_success: if True, keep generating until num_traj successful demos
+        max_attempts: if only_count_success, max total MP attempts per call (default 3). None or <=0 means unlimited.
         seed_start: starting seed
         sim_backend: cpu | gpu
         render_backend: cpu | gpu
@@ -173,7 +176,8 @@ def run_verb_color_shape_motion_planning(
         num_distractors: if set (0–3), passed to ``reset(..., options)`` so each episode uses exactly this many distractors.
 
     Returns:
-        output_h5_path or None
+        Path to the written ``.h5`` on success. If ``only_count_success`` and fewer than ``num_traj``
+        successes after ``max_attempts``, returns ``None`` (partial files removed when possible).
     """
     env_id, color_id, extra_make = get_env_id_and_color(
         verb,
@@ -226,12 +230,21 @@ def run_verb_color_shape_motion_planning(
     passed = 0
     attempt = 0
     target = num_traj
+    max_attempts_cap: int | None = None if max_attempts is None or max_attempts <= 0 else int(max_attempts)
     pbar = tqdm(
         desc=f"{env_id} color={color}",
         total=target,
         unit="demo",
     )
-    while (only_count_success and passed < num_traj) or (not only_count_success and attempt < num_traj):
+    while True:
+        if only_count_success:
+            if passed >= num_traj:
+                break
+            if max_attempts_cap is not None and attempt >= max_attempts_cap:
+                break
+        else:
+            if attempt >= num_traj:
+                break
         options = {}
         if num_distractors is not None:
             options["num_distractors"] = int(num_distractors)
@@ -281,7 +294,26 @@ def run_verb_color_shape_motion_planning(
 
     pbar.close()
     env.close()
-    print(f"Success rate: {sum(successes)}/{len(successes)} ({100*sum(successes)/len(successes):.1f}%)")
+    if only_count_success and passed < num_traj:
+        print(
+            f"WARNING: Motion planning got {passed}/{num_traj} successes after {attempt} attempts "
+            f"(max_attempts={max_attempts_cap}); skipping this episode.",
+            file=sys.stderr,
+        )
+        try:
+            hp = Path(output_h5_path)
+            if hp.is_file():
+                hp.unlink()
+            jp = hp.with_suffix(".json")
+            if jp.is_file():
+                jp.unlink()
+        except OSError as e:
+            print(f"WARNING: could not remove partial trajectory files: {e}", file=sys.stderr)
+        return None
+    if successes:
+        print(f"Success rate: {sum(successes)}/{len(successes)} ({100*sum(successes)/len(successes):.1f}%)")
+    else:
+        print("Success rate: 0/0")
     return output_h5_path
 
 
@@ -334,6 +366,13 @@ def main():
         "--only-count-success",
         action="store_true",
         help="Generate until num_traj successful demos (discard failures)",
+    )
+    parser.add_argument(
+        "--max-attempts",
+        type=int,
+        default=3,
+        metavar="N",
+        help="With --only-count-success: max total MP attempts per run (default 3). Use 0 for unlimited.",
     )
     parser.add_argument(
         "--seed",
@@ -417,7 +456,7 @@ def main():
         x_min, x_max, y_min, y_max = args.obj_xy_range
         obj_xy_range = ((x_min, x_max), (y_min, y_max))
 
-    run_verb_color_shape_motion_planning(
+    out = run_verb_color_shape_motion_planning(
         verb=args.verb,
         color=args.color,
         shape=args.shape,
@@ -425,6 +464,7 @@ def main():
         obj_xy_range=obj_xy_range,
         num_traj=args.num_traj,
         only_count_success=args.only_count_success,
+        max_attempts=args.max_attempts,
         seed_start=args.seed,
         sim_backend=args.sim_backend,
         render_backend=args.render_backend,
@@ -438,6 +478,8 @@ def main():
         object_size_jiggle=args.object_size_jiggle,
         task_difficulty=args.task_difficulty,
     )
+    if out is None:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
