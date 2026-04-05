@@ -30,7 +30,7 @@ TRAINING_COLORS: tuple[str, ...] = (
     "black",
 )
 
-# Third controlled variable (3 values each) when sweeping the other two factors
+# Third controlled variable: first N entries (N = --third-pool-size, default 3) when sweeping the other two factors
 THIRD_OBJECTS_FOR_VERB_COLOR: tuple[str, ...] = ("cube", "sphere", "cup")
 THIRD_COLORS_FOR_VERB_OBJECT: tuple[str, ...] = ("red", "yellow", "blue")
 THIRD_VERBS_FOR_COLOR_OBJECT: tuple[str, ...] = ("lift", "grasp", "push")

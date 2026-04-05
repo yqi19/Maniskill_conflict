@@ -24,13 +24,22 @@ def _dedupe_pairs(pairs: list[tuple]) -> list[tuple]:
 
 
 def pairs_diagonal(experiment: Experiment) -> list[tuple]:
-    """(i, i) for i in 0..5 — verb and color/shape indices match."""
+    """Diagonal coverage: main diagonal (6) + a small parallel diagonal (5) = 11 pairs.
+
+    The intended coverage is comparable across strategies (all use 11 pairs).
+    """
     if experiment == "verb_color":
-        return [(TRAINING_VERBS[i], TRAINING_COLORS[i]) for i in range(6)]
+        main = [(TRAINING_VERBS[i], TRAINING_COLORS[i]) for i in range(6)]
+        extra = [(TRAINING_VERBS[i], TRAINING_COLORS[i + 1]) for i in range(5)]
+        return main + extra
     if experiment == "verb_object":
-        return [(TRAINING_VERBS[i], TRAINING_SHAPES[i]) for i in range(6)]
+        main = [(TRAINING_VERBS[i], TRAINING_SHAPES[i]) for i in range(6)]
+        extra = [(TRAINING_VERBS[i], TRAINING_SHAPES[i + 1]) for i in range(5)]
+        return main + extra
     if experiment == "color_object":
-        return [(TRAINING_COLORS[i], TRAINING_SHAPES[i]) for i in range(6)]
+        main = [(TRAINING_COLORS[i], TRAINING_SHAPES[i]) for i in range(6)]
+        extra = [(TRAINING_COLORS[i], TRAINING_SHAPES[i + 1]) for i in range(5)]
+        return main + extra
     raise ValueError(experiment)
 
 
@@ -77,7 +86,7 @@ def count_pairs(strategy: Strategy, experiment: Experiment, fixed_index: int = 0
     if strategy == "random":
         raise ValueError("random has no fixed discrete support; use --num-demos only")
     if strategy == "diagonal":
-        return 6
+        return 11
     if strategy == "L":
         return len(pairs_L(experiment, fixed_index))
     if strategy == "ours":

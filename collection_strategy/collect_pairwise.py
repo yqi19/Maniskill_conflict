@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -42,35 +43,56 @@ from collection_strategy.lib.training_vocab import (
 from scripts.run_verb_color_shape_motion_planning import run_verb_color_shape_motion_planning
 
 
+def _third_factor_pool(experiment: Experiment, pool_size: int) -> tuple[str, ...]:
+    """First ``pool_size`` entries of the third-factor list for this experiment (min 1, max full length)."""
+    if experiment == "verb_color":
+        full = THIRD_OBJECTS_FOR_VERB_COLOR
+    elif experiment == "verb_object":
+        full = THIRD_COLORS_FOR_VERB_OBJECT
+    elif experiment == "color_object":
+        full = THIRD_VERBS_FOR_COLOR_OBJECT
+    else:
+        raise ValueError(experiment)
+    n = max(1, min(int(pool_size), len(full)))
+    return full[:n]
+
+
 def _materialize_full(
     experiment: Experiment,
     pair: tuple,
     rng: random.Random,
+    third_pool_size: int,
 ) -> tuple[str, str, str]:
-    """Return (verb, color, shape) for env; third factor sampled from its 3-value pool."""
+    """Return (verb, color, shape) for env; third factor sampled uniformly from the first ``third_pool_size`` pool entries."""
+    pool = _third_factor_pool(experiment, third_pool_size)
     if experiment == "verb_color":
         v, c = pair
-        s = rng.choice(THIRD_OBJECTS_FOR_VERB_COLOR)
+        s = rng.choice(pool)
         return v, c, s
     if experiment == "verb_object":
         v, sh = pair
-        c = rng.choice(THIRD_COLORS_FOR_VERB_OBJECT)
+        c = rng.choice(pool)
         return v, c, sh
     if experiment == "color_object":
         c, sh = pair
-        v = rng.choice(THIRD_VERBS_FOR_COLOR_OBJECT)
+        v = rng.choice(pool)
         return v, c, sh
     raise ValueError(experiment)
 
 
-def _random_primary_pair(rng: random.Random, experiment: Experiment) -> tuple:
-    """I.i.d. uniform on each primary factor (full 6×6 product, independent draws)."""
+def _all_primary_pairs(experiment: Experiment) -> list[tuple]:
+    """All 6×6 primary pairs for the given experiment.
+
+    - verb_color: (verb, color)
+    - verb_object: (verb, shape)
+    - color_object: (color, shape)
+    """
     if experiment == "verb_color":
-        return (rng.choice(TRAINING_VERBS), rng.choice(TRAINING_COLORS))
+        return [(v, c) for v in TRAINING_VERBS for c in TRAINING_COLORS]
     if experiment == "verb_object":
-        return (rng.choice(TRAINING_VERBS), rng.choice(TRAINING_SHAPES))
+        return [(v, sh) for v in TRAINING_VERBS for sh in TRAINING_SHAPES]
     if experiment == "color_object":
-        return (rng.choice(TRAINING_COLORS), rng.choice(TRAINING_SHAPES))
+        return [(c, sh) for c in TRAINING_COLORS for sh in TRAINING_SHAPES]
     raise ValueError(experiment)
 
 
@@ -86,6 +108,21 @@ def _infinite_shuffled_primary_pairs(
         cyc = list(b)
         rng.shuffle(cyc)
         yield from cyc
+
+
+def _existing_demo_indices(record_dir: Path, strategy: Strategy) -> list[int]:
+    """Return sorted existing raw demo indices for this strategy under record_dir."""
+    pat = re.compile(rf"^{re.escape(strategy)}_(\d+)_")
+    idxs: set[int] = set()
+    for pth in record_dir.rglob("*.h5"):
+        stem = pth.stem
+        if stem.endswith("_rgb"):
+            continue
+        m = pat.match(stem)
+        if m is None:
+            continue
+        idxs.add(int(m.group(1)))
+    return sorted(idxs)
 
 
 def _get_structured_pairs(
@@ -135,7 +172,9 @@ def main() -> None:
         type=int,
         default=36,
         help="Target number of successful MP demos on disk. Each failure is followed by a new task until "
-        "this many successes. random: i.i.d. primary pair per attempt. "
+        "this many successes. "
+        "random: choose an 11-pair support subset uniformly from the full 36 pairs (seed-controlled), "
+        "then sample uniformly within that subset for each attempt. "
         "diagonal/L/ours: primary pairs drawn from infinite shuffled passes over the strategy support. "
         "collect_convert.sh sets this to MP_RUNS (oversample); replay/HF target is NUM_DEMOS.",
     )
@@ -178,8 +217,14 @@ def main() -> None:
         default="cpu",
         help="Render backend (default cpu; use gpu for speed if supported).",
     )
-    p.add_argument("--save-video", action="store_true", default=True)
-    p.add_argument("--no-save-video", action="store_false", dest="save_video")
+    p.add_argument(
+        "--save-video",
+        dest="save_video",
+        action="store_true",
+        help="Save motion-planning .mp4 videos under motionplanning/ (default: off).",
+    )
+    p.add_argument("--no-save-video", dest="save_video", action="store_false")
+    p.set_defaults(save_video=False)
     p.add_argument("--vis", action="store_true")
     p.add_argument("--debug", action="store_true")
     p.add_argument(
@@ -189,6 +234,13 @@ def main() -> None:
         metavar=("XMIN", "XMAX", "YMIN", "YMAX"),
         default=None,
         help="Sample object xy each episode from [xmin,xmax]×[ymin,ymax] (passed to motion planning).",
+    )
+    p.add_argument(
+        "--third-pool-size",
+        type=int,
+        default=3,
+        metavar="N",
+        help="Third factor: sample uniformly from the first N values in README order (1 = fixed to first only; default 3).",
     )
     args = p.parse_args()
 
@@ -207,14 +259,30 @@ def main() -> None:
         obj_xy_range = ((float(x0), float(x1)), (float(y0), float(y1)))
 
     n = max(1, args.num_demos)
-    success_count = 0
-    attempt_id = 0
+    existing_indices = _existing_demo_indices(record_dir, strategy)
+    success_count = len(existing_indices)
+    next_demo_idx = (existing_indices[-1] + 1) if existing_indices else 0
+    attempt_id = next_demo_idx
+    if success_count > 0:
+        print(
+            f"Resume detected: found {success_count} existing raw demos under {record_dir}; "
+            f"next idx={next_demo_idx}, target={n}."
+        )
+    if success_count >= n:
+        print(f"Already have {success_count} demos (target {n}); nothing to collect.")
+        return
 
     if strategy == "random":
+        # Random strategy: pick an 11-pair subset from the full 36 pairs once (seeded),
+        # then sample uniformly from that subset for each attempt/episode.
+        full_pairs = _all_primary_pairs(experiment)
+        random_support = rng.sample(full_pairs, 11)
         while success_count < n:
-            pair = _random_primary_pair(rng, experiment)
-            verb, color, shape = _materialize_full(experiment, pair, rng)
-            traj_name = f"{strategy}_{success_count:04d}_{verb}_{color}_{shape}"
+            pair = rng.choice(random_support)
+            verb, color, shape = _materialize_full(
+                experiment, pair, rng, args.third_pool_size
+            )
+            traj_name = f"{strategy}_{next_demo_idx:04d}_{verb}_{color}_{shape}"
             out = run_verb_color_shape_motion_planning(
                 verb,
                 color,
@@ -242,13 +310,16 @@ def main() -> None:
                 )
             else:
                 success_count += 1
+                next_demo_idx += 1
     else:
         base_pairs = _get_structured_pairs(experiment, strategy, args.fixed_index)
         pair_iter = _infinite_shuffled_primary_pairs(base_pairs, rng)
         while success_count < n:
             pair = next(pair_iter)
-            verb, color, shape = _materialize_full(experiment, pair, rng)
-            traj_name = f"{strategy}_{success_count:04d}_{verb}_{color}_{shape}"
+            verb, color, shape = _materialize_full(
+                experiment, pair, rng, args.third_pool_size
+            )
+            traj_name = f"{strategy}_{next_demo_idx:04d}_{verb}_{color}_{shape}"
             out = run_verb_color_shape_motion_planning(
                 verb,
                 color,
@@ -276,6 +347,7 @@ def main() -> None:
                 )
             else:
                 success_count += 1
+                next_demo_idx += 1
 
 
 if __name__ == "__main__":

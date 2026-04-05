@@ -44,24 +44,24 @@ This document fixes the **VerbObjectColor-style** vocabulary used when planning 
 
 ## Pairwise comparison experiments (6×6 grids)
 
-Three experiment groups sweep two **primary** factors at full training resolution (6 values each). The **third** factor is sampled uniformly from **three** allowed values only (passed through the env each episode).
+Three experiment groups sweep two **primary** factors at full training resolution (6 values each). The **third** factor is sampled uniformly from **n** allowed values: set **`--third-pool-size N`** on **`collect_pairwise`** / **`verb_color|verb_object|color_object/collect.py`**, or **`THIRD_POOL_SIZE`** when using **`collect_convert.sh`**. The pool is the first **N** entries of that experiment’s third-factor list (table order). **N = 1** fixes the third factor to the first entry only (no cross-episode variation along that axis). Default **N = 3** matches the rows below.
 
-| Experiment folder | Primary factors | Third factor (3 values) |
+| Experiment folder | Primary factors | Third factor (n values) |
 |-------------------|-----------------|---------------------------|
-| `verb_color/` | verb × color | **shape**: `cube`, `sphere`, `cup` |
-| `verb_object/` | verb × shape | **color**: `red`, `yellow`, `blue` (ids 0–2) |
-| `color_object/` | color × shape | **verb**: `lift`, `grasp`, `push` |
+| `verb_color/` | verb × color | **shape**: `cube`, `sphere`, `cup` (first **n** of this list) |
+| `verb_object/` | verb × shape | **color**: `red`, `yellow`, `blue` (ids 0–2; first **n**) |
+| `color_object/` | color × shape | **verb**: `lift`, `grasp`, `push` (first **n**) |
 
 ### Strategies (same 6×6 logic as the grid figure)
 
-When you call **`collect_pairwise` / `collect.py`**, **`--num-demos`** is the **target number of successful MP demos** written under `record-base` (failed episodes are discarded and replaced by a **new** task until that count is reached). The **third** factor is still drawn independently per episode (uniform over its 3 values).
+When you call **`collect_pairwise` / `collect.py`**, **`--num-demos`** is the **target number of successful MP demos** written under `record-base` (failed episodes are discarded and replaced by a **new** task until that count is reached). The **third** factor is still drawn independently per episode (uniform over the first **`--third-pool-size`** entries; **`--third-pool-size 1`** → always the same level).
 
 When you use **`*/collect_convert.sh`**, **`NUM_DEMOS`** is the **HF / replay** target; Step 1 passes **`MP_RUNS = max(NUM_DEMOS, NUM_DEMOS × MP_OVERSAMPLE)`** to **`--num-demos`** so motion planning collects that many **successful** raw trajectories (oversample for replay selection). Step 2b then takes the first **`NUM_DEMOS`** successful replays in sorted order into **`selected_rgb_stems.txt`**. If fewer than **`NUM_DEMOS`** replays succeed, the script **exits with an error** (increase **`MP_OVERSAMPLE`** or fix replay).
 
-- **random:** Each **attempt** samples the two primary factors **independently and uniformly** (i.i.d. over the 6×6 product). No enforced coverage across runs.
-- **diagonal** (6 pairs), **L** (11 pairs), **ours** (11 pairs): primary pairs are drawn from **repeated shuffled full passes** over the strategy’s discrete support until **`num_demos`** successes are collected (same support definitions as below; not a single fixed-length schedule).
+- **random:** At run start, pick an **11-pair subset** uniformly from the full **36 pairs** (seed-controlled). Then each **attempt** samples a primary pair uniformly from that chosen subset (with replacement).
+- **diagonal** (11 pairs), **L** (11 pairs), **ours** (11 pairs): primary pairs are drawn from **repeated shuffled full passes** over the strategy’s discrete support until **`num_demos`** successes are collected (same support definitions as below; not a single fixed-length schedule).
 
-- **diagonal:** Unchanged: the six pairs `(i,i)` for `i=0..5` — matched indices on the two ordered lists (no repeated verb index or color/shape index across pairs).
+- **diagonal:** main diagonal plus a small parallel diagonal: pairs `(i,i)` for `i=0..5` plus `(i,i+1)` for `i=0..4` (total 11 pairs).
 - **L:** Unchanged: fix **the same** index on **both** axes (default `--fixed-index 0`): full row + full column in the 6×6 grid, corner deduped (11 pairs).
 - **ours:** One “spoke” **union** the full diagonal (deduped, 11 pairs). `--fixed-index` selects **which level is held fixed** on the spoke; the **other** primary factor runs through all 6 values. This is **not** “fix verb”: for `verb_color` / `verb_object` the spoke fixes the **second** listed primary factor and **varies verb**:
   - `verb_color`: fix **`TRAINING_COLORS[fixed_index]`**, sweep all **6 verbs**; plus diagonal.
@@ -97,8 +97,8 @@ Shell scripts (run from **repo root** or `chmod +x` and run directly). Each scri
 | Subfolder | Contents |
 |-----------|----------|
 | `original_data/<experiment>/<strategy>/` | Motion-planning trajectories: `*/motionplanning/*.h5` under each env id (**VerbObjectColor-v1** and legacy **Push*Color-v1** / **Pull*Color-v1** when routing uses them), plus MP videos. |
-| `replay_data/<experiment>/<strategy>/` | **Copies** of raw `.h5`/`.json` (mirrors env subdirs) + `*_rgb.h5`, dual-camera mp4s, optional human-view replay mp4, `selected_rgb_stems.txt` (one `*_rgb` stem per line, **exactly `NUM_DEMOS` lines** after a successful run), `task_map.json`. |
-| `huggingface_data/` | LeRobot dataset (entire directory replaced on each convert). |
+| `replay_data/<experiment>/<strategy>/` | **Copies** of raw `.h5`/`.json` (mirrors env subdirs) + `*_rgb.h5`, `selected_rgb_stems.txt`, `task_map.json`. Optional mp4s: `SAVE_DUAL_MP4=1` (dual-camera from H5), `REPLAY_SAVE_HUMAN_VIDEO=1` (replay render), `MP_SAVE_VIDEO=1` (MP motionplanning videos). |
+| `huggingface_data/<experiment>/<strategy>/` | LeRobot dataset for this segment only (`CLEAN_LEROBOT=1` removes this subtree, not other strategies). |
 
 Example: `PIPELINE_OUT=/home/yu/ext_ssd/demo_gen` and `NUM_DEMOS=200` →  
 `/home/yu/ext_ssd/demo_gen/200/original_data/verb_color/random/...` etc.
@@ -124,17 +124,19 @@ Replay writes next to the trajectory path; raw files stay under `original_data`,
 | `PIPELINE_OUT` | *(required)* | Base directory; actual run is **`PIPELINE_OUT/<NUM_DEMOS>/`** with `original_data`, `replay_data`, `huggingface_data` inside (or pass base as **first CLI arg**) |
 | `STRATEGY` | `random` | `random` \| `diagonal` \| `L` \| `ours` |
 | `NUM_DEMOS` | `36` | **`collect_convert.sh`:** HF/replay target; Step 1 uses `MP_RUNS` as `--num-demos` (successful MP files). **Direct `collect.py`:** set `--num-demos` = how many **successful** MP demos to collect. |
-| `MP_OVERSAMPLE` | `2` | `collect_convert.sh`: `MP_RUNS = max(NUM_DEMOS, NUM_DEMOS × MP_OVERSAMPLE)` is passed as `--num-demos` to collection |
+| `MP_OVERSAMPLE` | `1.15` | `collect_convert.sh`: `MP_RUNS = ceil(NUM_DEMOS × MP_OVERSAMPLE)` (at least `NUM_DEMOS`) is passed as `--num-demos` to collection |
 | `MP_ONLY_COUNT_SUCCESS` | `1` | `1`: pass `--only-count-success` to pairwise collect (retry MP until each scheduled episode has `--num-traj` successes; default `num_traj=1`). `0`: `--no-only-count-success` (old behavior). |
 | `MP_MAX_ATTEMPTS` | `3` | Max total MP attempts **per scheduled episode** when only-count-success is on (`--max-attempts`). If still fewer than `num_traj` successes, that episode is **skipped** (pairwise collect continues). `0` = unlimited attempts. |
 | `PRUNE_UNSELECTED_RGB` | `0` | `1`: after replay selection, delete extra `*_rgb.h5` under `replay_data` that are not listed in `selected_rgb_stems.txt` |
 | `SEED` | `0` | Collection seed |
 | `FIXED_INDEX` | `0` | `L`: same index on both axes (row+column corner). `ours`: which color/shape row is fixed on the spoke (`verb_*` fixes color or shape, **not** verb; `color_object` fixes color). |
+| `THIRD_POOL_SIZE` | `3` | `collect_convert.sh`: passed as **`--third-pool-size`** — third factor samples uniformly from the first **N** vocabulary entries (**1** = fixed to the first only). |
 | `REPO_ID` | `maniskill_${experiment}_${strategy}_n${NUM_DEMOS}` | `--repo-id` |
-| `CLEAN_LEROBOT` | `1` | `1` = remove `PIPELINE_OUT/<NUM_DEMOS>/huggingface_data/` + that segment’s `task_map.json` (`0` to keep / append) |
+| `CLEAN_LEROBOT` | `1` | `1` = remove `PIPELINE_OUT/<NUM_DEMOS>/huggingface_data/<experiment>/<strategy>/` + that segment’s `task_map.json` (`0` to keep / append) |
 | `CLEAN_RECORD` | `1` | `1` = remove this run’s `original_data/<exp>/<strat>` and `replay_data/<exp>/<strat>`; auto `0` if `SKIP_COLLECT=1` |
 | `CLEAN_RUN` | `0` | `1` = same as `CLEAN_LEROBOT=1` (redundant when defaults already clean LeRobot) |
-| `SAVE_DUAL_MP4` | `1` | `1` = after replay, encode each `*_rgb.h5` → `<stem>_agent_view.mp4` + `<stem>_in_hand.mp4` |
+| `SAVE_DUAL_MP4` | `0` | `1` = after replay, encode each `*_rgb.h5` → `<stem>_agent_view.mp4` + `<stem>_in_hand.mp4` |
+| `MP_SAVE_VIDEO` | `0` | `1` = save motion-planning `.mp4` under `original_data/.../motionplanning/` (`--save-video` for `collect_pairwise`) |
 | `DUAL_MP4_FPS` | `30` | FPS for those two mp4s |
 | `REPLAY_SAVE_HUMAN_VIDEO` | `0` | `1` = `--save-video` during replay (human render ~512², separate from sensor mp4s) |
 | `SKIP_COLLECT` / `SKIP_REPLAY` / `SKIP_CONVERT` | `0` | Skip pipeline steps |

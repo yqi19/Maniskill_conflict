@@ -35,7 +35,8 @@ PIPELINE_OUT=$(cd "${PIPELINE_OUT}" && pwd)
 : "${CLEAN_RUN:=0}"
 : "${CLEAN_LEROBOT:=1}"
 : "${CLEAN_RECORD:=1}"
-: "${SAVE_DUAL_MP4:=1}"
+: "${SAVE_DUAL_MP4:=0}"
+: "${MP_SAVE_VIDEO:=0}"
 : "${DUAL_MP4_FPS:=30}"
 : "${REPLAY_SAVE_HUMAN_VIDEO:=0}"
 : "${SKIP_COLLECT:=0}"
@@ -46,15 +47,20 @@ PIPELINE_OUT=$(cd "${PIPELINE_OUT}" && pwd)
 : "${SIM_BACKEND:=cpu}"
 : "${RENDER_BACKEND:=cpu}"
 : "${OBJ_XY_RANGE:=-0.1 0.1 -0.1 0.1}"
-: "${MP_OVERSAMPLE:=2}"
+: "${MP_OVERSAMPLE:=1.15}"
 : "${PRUNE_UNSELECTED_RGB:=0}"
 : "${MP_ONLY_COUNT_SUCCESS:=1}"
 : "${MP_MAX_ATTEMPTS:=3}"
+: "${THIRD_POOL_SIZE:=3}"
 
-MP_RUNS=$(( NUM_DEMOS * MP_OVERSAMPLE ))
-if [[ "${MP_RUNS}" -lt "${NUM_DEMOS}" ]]; then
-  MP_RUNS="${NUM_DEMOS}"
-fi
+MP_RUNS=$(NUM_DEMOS="${NUM_DEMOS}" MP_OVERSAMPLE="${MP_OVERSAMPLE}" python3 - <<'PY'
+import math
+import os
+n = int(os.environ["NUM_DEMOS"])
+o = float(os.environ["MP_OVERSAMPLE"])
+print(max(n, math.ceil(n * o)))
+PY
+)
 
 if [[ "${SKIP_COLLECT}" == "1" ]]; then
   CLEAN_RECORD=0
@@ -68,7 +74,7 @@ RECORD_BASE_ORIGINAL="${RUN_ROOT}/original_data"
 SEGMENT="${COLLECTION_EXPERIMENT}/${STRATEGY}"
 ORIGINAL_DATA_ROOT="${RECORD_BASE_ORIGINAL}/${SEGMENT}"
 REPLAY_DATA_ROOT="${RUN_ROOT}/replay_data/${SEGMENT}"
-HUGGINGFACE_DATA_ROOT="${RUN_ROOT}/huggingface_data"
+HUGGINGFACE_DATA_ROOT="${RUN_ROOT}/huggingface_data/${SEGMENT}"
 
 RUN_STAMP="${COLLECTION_EXPERIMENT}_${STRATEGY}"
 REPO_ID="${REPO_ID:-maniskill_${RUN_STAMP}_n${NUM_DEMOS}}"
@@ -79,7 +85,7 @@ LEROBOT_MAX_EPISODES="${LEROBOT_MAX_EPISODES:-}"
 echo "=== Pairwise pipeline (${COLLECTION_EXPERIMENT}) ==="
 echo "  PIPELINE_OUT(base)=${PIPELINE_OUT}"
 echo "  RUN_ROOT=${RUN_ROOT}  (NUM_DEMOS=${NUM_DEMOS})"
-echo "  target HF episodes=${NUM_DEMOS}  MP collect runs=${MP_RUNS}  (MP_OVERSAMPLE=${MP_OVERSAMPLE})  MP_ONLY_COUNT_SUCCESS=${MP_ONLY_COUNT_SUCCESS}  MP_MAX_ATTEMPTS=${MP_MAX_ATTEMPTS}"
+echo "  target HF episodes=${NUM_DEMOS}  MP collect runs=${MP_RUNS}  (MP_OVERSAMPLE=${MP_OVERSAMPLE})  MP_ONLY_COUNT_SUCCESS=${MP_ONLY_COUNT_SUCCESS}  MP_MAX_ATTEMPTS=${MP_MAX_ATTEMPTS}  THIRD_POOL_SIZE=${THIRD_POOL_SIZE}  MP_SAVE_VIDEO=${MP_SAVE_VIDEO}  SAVE_DUAL_MP4=${SAVE_DUAL_MP4}"
 echo "  strategy=${STRATEGY}"
 echo "  original_data -> ${ORIGINAL_DATA_ROOT}"
 echo "  replay_data   -> ${REPLAY_DATA_ROOT}"
@@ -106,6 +112,10 @@ if [[ "${SKIP_COLLECT}" != "1" ]]; then
   else
     MP_OCS_ARGS=(--no-only-count-success)
   fi
+  MP_VID_ARGS=()
+  if [[ "${MP_SAVE_VIDEO}" == "1" ]]; then
+    MP_VID_ARGS=(--save-video)
+  fi
   # shellcheck disable=SC2086
   python "${REPO_ROOT}/collection_strategy/${COLLECTION_EXPERIMENT}/collect.py" \
     --strategy "${STRATEGY}" \
@@ -117,7 +127,9 @@ if [[ "${SKIP_COLLECT}" != "1" ]]; then
     --render-backend "${RENDER_BACKEND}" \
     --obj-xy-range ${OBJ_XY_RANGE} \
     --max-attempts "${MP_MAX_ATTEMPTS}" \
-    "${MP_OCS_ARGS[@]}"
+    --third-pool-size "${THIRD_POOL_SIZE}" \
+    "${MP_OCS_ARGS[@]}" \
+    "${MP_VID_ARGS[@]}"
 else
   echo "=== Step 1: skipped (SKIP_COLLECT=1) ==="
 fi
@@ -230,6 +242,7 @@ if [[ "${SKIP_CONVERT}" != "1" ]]; then
     "${MAP_EXTRA[@]}"
 
   echo "=== Step 3b: convert to LeRobot -> ${HUGGINGFACE_DATA_ROOT} ==="
+  mkdir -p "${HUGGINGFACE_DATA_ROOT}"
   # shellcheck disable=SC1091
   source "$(conda info --base)/etc/profile.d/conda.sh"
   conda activate "${LEROBOT_CONDA_ENV}"
