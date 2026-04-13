@@ -21,10 +21,16 @@ Verbs (success semantics):
 
 Distractors: up to 3 extra objects; random shape/color resampled if exact duplicate of target.
 Per-episode ``reconfiguration_freq=1`` by default.
+
+OOD / factor-bias **evaluation only** (optional): pass ``ood_dual_eval`` at ``gym.make`` or per
+``reset(..., options={"ood_dual_eval": {...}})``. When set, each ``evaluate()`` also fills
+``success_first_axis`` and ``success_second_axis`` (same shape as ``success``) via
+``compute_ood_dual_success`` — the motion planner and task ``verb`` are unchanged; this is
+extra success masks for logging / metrics only.
 """
 from __future__ import annotations
 
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 import numpy as np
 import sapien
@@ -136,6 +142,8 @@ class VerbObjectColorEnv(BaseEnv):
         task_difficulty: float = 1.0,
         show_goal_site: bool = False,
         reconfiguration_freq: Optional[int] = None,
+        distractor_specs: Optional[list[Optional[tuple[str, int]]]] = None,
+        ood_dual_eval: Optional[dict[str, Any]] = None,
         **kwargs,
     ):
         # Distractor shape/color are sampled each reset in _load_scene → need rebuild every episode.
@@ -156,6 +164,13 @@ class VerbObjectColorEnv(BaseEnv):
         self.task_difficulty = float(np.clip(float(task_difficulty), 0.5, 3.0))
         self.show_goal_site = show_goal_site
         self.object_color = OBJECT_COLORS_VERB[self.object_color_id]
+        if distractor_specs is not None and len(distractor_specs) != 3:
+            raise ValueError(
+                "distractor_specs must be None or a length-3 list "
+                "(tuple[str,int] = (shape, color_id) per slot, or None for random)"
+            )
+        self._distractor_specs = distractor_specs
+        self._ood_dual_eval_default = ood_dual_eval
 
         dm = max(0.0, self.task_difficulty - 1.0)
         self._eff_pick_height_thresh = self.pick_height_thresh * (1.0 + 0.12 * dm)
@@ -272,7 +287,19 @@ class VerbObjectColorEnv(BaseEnv):
         self._distractor_rest_z = []
         # Three slots; shape & color_id uniform random, reject exact (shape, color) copy of target.
         for i in range(3):
-            sh, cid = self._sample_distractor_shape_color_id()
+            if (
+                self._distractor_specs is not None
+                and self._distractor_specs[i] is not None
+            ):
+                sh, cid = self._distractor_specs[i]
+                sh = _normalize_object_shape(str(sh))
+                cid = int(cid)
+                if not 0 <= cid < len(OBJECT_COLORS_VERB):
+                    raise ValueError(f"invalid distractor color_id {cid}")
+                if sh not in SHAPE_CHOICES:
+                    raise ValueError(f"invalid distractor shape {sh!r}")
+            else:
+                sh, cid = self._sample_distractor_shape_color_id()
             col = OBJECT_COLORS_VERB[cid]
             act, rz = build_tabletop_object(
                 self.scene,
@@ -288,6 +315,11 @@ class VerbObjectColorEnv(BaseEnv):
         with torch.device(self.device):
             b = len(env_idx)
             self.table_scene.initialize(env_idx)
+
+            if options and "ood_dual_eval" in options:
+                self._ood_dual_eval = options["ood_dual_eval"]
+            else:
+                self._ood_dual_eval = self._ood_dual_eval_default
 
             # Target pose (same workspace as other verb×color envs)
             xyz = torch.zeros((b, 3))
@@ -332,6 +364,10 @@ class VerbObjectColorEnv(BaseEnv):
                 n_d = int(torch.randint(0, self.distractor_max + 1, (1,), device=self.device).item())
             n_d = max(0, min(3, n_d))
             self._active_distractors = n_d
+
+            self._distractor_init_xy = [None, None, None]
+            self._distractor_init_z = [None, None, None]
+            self._distractor_init_yaw = [None, None, None]
 
             hq = torch.zeros((b, 4), device=self.device)
             hq[:, 0] = 1.0
@@ -387,6 +423,11 @@ class VerbObjectColorEnv(BaseEnv):
                                 ),
                             )
                         )
+                        self._distractor_init_xy[di] = cand_xy.clone()
+                        self._distractor_init_z[di] = dxyz[:, 2].clone()
+                        self._distractor_init_yaw[di] = _quat_yaw_wxyz(
+                            d_actor.pose.q
+                        ).clone()
                         placed_xy.append(cand_xy.clone())
                         placed = True
                         break
@@ -400,6 +441,185 @@ class VerbObjectColorEnv(BaseEnv):
             if self.goal_site is not None:
                 obs["goal_pos"] = self.goal_site.pose.p
         return obs
+
+    def compute_success_for_verb_on_actor(
+        self,
+        verb: str,
+        obj_actor,
+        init_xy: torch.Tensor,
+        init_z: torch.Tensor,
+        init_yaw: torch.Tensor,
+        rest_z_for_on_table: float,
+    ) -> torch.Tensor:
+        """Success mask for an alternate verb on an arbitrary rigid body (batched env dim 0)."""
+        v = _normalize_verb(verb)
+        obj_xy = obj_actor.pose.p[..., :2]
+        obj_z = obj_actor.pose.p[..., 2]
+        on_table = obj_z < float(rest_z_for_on_table) + self.on_table_eps
+
+        if v == "lift":
+            delta_z = obj_z - init_z
+            above_world = obj_z > float(self.lift_min_world_z)
+            is_lifted = (delta_z >= self._eff_pick_height_thresh) & above_world
+            is_robot_static = self.agent.is_static(0.2)
+            return is_lifted & is_robot_static
+        if v == "push":
+            dx = obj_xy[..., 0] - init_xy[..., 0]
+            dy = torch.abs(obj_xy[..., 1] - init_xy[..., 1])
+            return (dx >= self._eff_push_pull_delta) & (dy < self.y_tolerance) & on_table
+        if v == "pull":
+            dx = init_xy[..., 0] - obj_xy[..., 0]
+            dy = torch.abs(obj_xy[..., 1] - init_xy[..., 1])
+            return (dx >= self._eff_push_pull_delta) & (dy < self.y_tolerance) & on_table
+        if v == "nudge":
+            dx = obj_xy[..., 0] - init_xy[..., 0]
+            dy = torch.abs(obj_xy[..., 1] - init_xy[..., 1])
+            return (dx >= self._eff_nudge_delta) & (dy < self.y_tolerance) & on_table
+        if v == "slide":
+            dy_abs = torch.abs(obj_xy[..., 1] - init_xy[..., 1])
+            dx_abs = torch.abs(obj_xy[..., 0] - init_xy[..., 0])
+            return (
+                (dy_abs >= self._eff_slide_xy_delta)
+                & (dx_abs < self.x_tolerance_slide)
+                & on_table
+            )
+        if v == "rotate":
+            yaw = _quat_yaw_wxyz(obj_actor.pose.q)
+            delta = _angle_wrap_diff(yaw, init_yaw)
+            delta_abs = torch.abs(delta)
+            min_r = float(self._eff_rotate_min_rad)
+            return delta_abs > min_r
+        if v == "grasp":
+            slip_xy = torch.linalg.norm(obj_xy - init_xy, dim=1)
+            slip_z = torch.abs(obj_z - init_z)
+            in_place = (slip_xy <= self._eff_grasp_xy_slip) & (
+                slip_z <= self._eff_grasp_z_slip
+            )
+            qpos = self.agent.robot.get_qpos()
+            finger = qpos[..., -2:].sum(dim=-1)
+            gripper_closed_enough = finger < self.grasp_gripper_qpos_sum_max
+            f1 = torch.linalg.norm(
+                self.scene.get_pairwise_contact_forces(
+                    self.agent.finger1_link, obj_actor
+                ),
+                dim=1,
+            )
+            f2 = torch.linalg.norm(
+                self.scene.get_pairwise_contact_forces(
+                    self.agent.finger2_link, obj_actor
+                ),
+                dim=1,
+            )
+            f_contact = f1 + f2
+            has_contact = f_contact > self._eff_grasp_contact
+            return in_place & gripper_closed_enough & has_contact & on_table
+        if v == "touch":
+            tcp = self.agent.tcp.pose.p
+            dxy = torch.linalg.norm(tcp[..., :2] - obj_actor.pose.p[..., :2], dim=1)
+            dz = tcp[..., 2] - obj_actor.pose.p[..., 2]
+            lift = torch.abs(obj_z - init_z)
+            qpos = self.agent.robot.get_qpos()
+            finger = qpos[..., -2:].sum(dim=-1)
+            closed = finger < 0.055
+            f1 = torch.linalg.norm(
+                self.scene.get_pairwise_contact_forces(
+                    self.agent.finger1_link, obj_actor
+                ),
+                dim=1,
+            )
+            f2 = torch.linalg.norm(
+                self.scene.get_pairwise_contact_forces(
+                    self.agent.finger2_link, obj_actor
+                ),
+                dim=1,
+            )
+            f_touch = f1 + f2
+            pose_ok = (
+                (dxy < self.touch_tcp_xy_tol)
+                & (dz < self.touch_tcp_z_above)
+                & (dz > self.touch_tcp_z_below)
+            )
+            return (
+                closed
+                & pose_ok
+                & (f_touch > self._eff_touch_pad)
+                & (lift < self.touch_lift_max)
+                & on_table
+            )
+        raise RuntimeError(f"Unhandled verb {v!r} in compute_success_for_verb_on_actor")
+
+    def compute_ood_dual_success(
+        self,
+        *,
+        verb_row: str,
+        verb_col: str,
+        layout: Literal["single_target", "color_object_dual"] = "single_target",
+        metric_mode: Literal["verb", "push_only"] = "verb",
+    ) -> dict[str, Any]:
+        """Two success bits for OOD evaluation (verb / color-shape bias analysis).
+
+        ``verb_row`` / ``verb_col`` are normally ``TRAINING_VERBS[i]`` and ``TRAINING_VERBS[j]`` for
+        OOD index pair ``(i, j)``. With ``metric_mode="push_only"``, both checks use **push**
+        displacement semantics on the corresponding rigid body.
+        """
+        if metric_mode == "push_only":
+            v0 = v1 = "push"
+        else:
+            v0 = verb_row
+            v1 = verb_col
+        if layout == "single_target":
+            ok0 = self.compute_success_for_verb_on_actor(
+                v0,
+                self.obj,
+                self._obj_init_xy,
+                self._obj_init_z,
+                self._obj_init_yaw,
+                self._obj_rest_z,
+            )
+            ok1 = self.compute_success_for_verb_on_actor(
+                v1,
+                self.obj,
+                self._obj_init_xy,
+                self._obj_init_z,
+                self._obj_init_yaw,
+                self._obj_rest_z,
+            )
+        elif layout == "color_object_dual":
+            if len(self.distractor_actors) < 2:
+                raise RuntimeError("color_object_dual needs at least two distractor slots")
+            if self._distractor_init_xy[0] is None or self._distractor_init_xy[1] is None:
+                raise RuntimeError(
+                    "missing distractor episode inits; use num_distractors>=2 in reset options"
+                )
+            d0, d1 = self.distractor_actors[0], self.distractor_actors[1]
+            rz0 = self._distractor_rest_z[0]
+            rz1 = self._distractor_rest_z[1]
+            ok0 = self.compute_success_for_verb_on_actor(
+                v0,
+                d0,
+                self._distractor_init_xy[0],
+                self._distractor_init_z[0],
+                self._distractor_init_yaw[0],
+                rz0,
+            )
+            ok1 = self.compute_success_for_verb_on_actor(
+                v1,
+                d1,
+                self._distractor_init_xy[1],
+                self._distractor_init_z[1],
+                self._distractor_init_yaw[1],
+                rz1,
+            )
+        else:
+            raise ValueError(f"unknown layout {layout!r}")
+        return {
+            "success_first_axis": ok0,
+            "success_second_axis": ok1,
+            "verb_first": _normalize_verb(v0),
+            "verb_second": _normalize_verb(v1),
+            "layout": layout,
+            "metric_mode": metric_mode,
+        }
 
     def evaluate(self):
         obj_xy = self.obj.pose.p[..., :2]
@@ -519,6 +739,11 @@ class VerbObjectColorEnv(BaseEnv):
             info_out["touch_f_finger"] = f_touch
         else:
             raise RuntimeError(f"Unhandled verb {self.verb!r}")
+
+        if self._ood_dual_eval is not None:
+            dual = self.compute_ood_dual_success(**self._ood_dual_eval)
+            info_out["success_first_axis"] = dual["success_first_axis"]
+            info_out["success_second_axis"] = dual["success_second_axis"]
 
         return info_out
 

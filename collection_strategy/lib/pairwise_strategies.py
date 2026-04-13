@@ -82,6 +82,17 @@ def pairs_ours(experiment: Experiment, fixed_index: int = 0) -> list[tuple]:
     raise ValueError(experiment)
 
 
+def off_diagonal_index_pairs(n: int = 6) -> list[tuple[int, int]]:
+    """All ``n * (n - 1)`` OOD index pairs ``(i, j)`` with ``i != j`` (e.g. 30 for ``n=6``).
+
+    Used for evaluation: primary instruction uses factor levels ``i`` and ``j`` on the two
+    training axes (see ``scripts/run_ood_pairwise_eval.py``), while success is scored twice
+    using ``TRAINING_VERBS[i]`` and ``TRAINING_VERBS[j]`` semantics.
+    """
+    nn = int(n)
+    return [(i, j) for i in range(nn) for j in range(nn) if i != j]
+
+
 def count_pairs(strategy: Strategy, experiment: Experiment, fixed_index: int = 0) -> int:
     if strategy == "random":
         raise ValueError("random has no fixed discrete support; use --num-demos only")
